@@ -1,0 +1,1141 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  CA_ADMIN
+  MANAGER
+  STAFF
+}
+
+enum AccountStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum ApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum PermissionAction {
+  VIEW
+  CREATE
+  EDIT
+  DELETE
+  APPROVE
+  EXPORT
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TaskStatus {
+  PENDING
+  IN_PROGRESS
+  UNDER_REVIEW
+  REWORK
+  COMPLETED
+  OVERDUE
+}
+
+enum RecurrenceFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  YEARLY
+}
+
+enum NotificationType {
+  TASK_ASSIGNED
+  REVIEW_SUBMITTED
+  WORK_RETURNED
+  WORK_APPROVED
+  DEADLINE_REMINDER
+  OVERDUE_ALERT
+  TASK_COMMENT
+}
+
+enum StaffActivityStatus {
+  ACTIVE
+  PAUSED
+  COMPLETED
+  IDLE
+}
+
+model Firm {
+  id        String        @id @default(cuid())
+  firmId    String        @unique
+  name      String
+  ownerName String
+  email     String        @unique
+  mobile    String
+  address   String
+  status    AccountStatus @default(ACTIVE)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  users           User[]
+  rolePermissions RolePermission[]
+  userPermissions UserPermission[]
+  managerStaff    ManagerStaff[]
+  activityLogs    ActivityLog[]
+  application     CAApplication?
+
+  @@index([status])
+}
+
+model CAApplication {
+  id              String            @id @default(cuid())
+  firmName        String
+  ownerName       String
+  email           String            @unique
+  mobile          String
+  passwordHash    String
+  firmAddress     String
+  status          ApplicationStatus @default(PENDING)
+  rejectionReason String?
+  reviewedById    String?
+  reviewedBy      User?             @relation("ApplicationReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt      DateTime?
+  approvedFirmId  String?           @unique
+  approvedFirm    Firm?             @relation(fields: [approvedFirmId], references: [id], onDelete: SetNull)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model User {
+  id           String        @id @default(cuid())
+  name         String
+  email        String        @unique
+  mobile       String?
+  passwordHash String
+  role         Role
+  status       AccountStatus @default(ACTIVE)
+  firmId       String?
+  firm         Firm?         @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  createdById  String?
+  createdBy    User?         @relation("UserCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdUsers User[]        @relation("UserCreator")
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  reviewedApplications CAApplication[]  @relation("ApplicationReviewer")
+  userPermissions      UserPermission[] @relation("TargetUserPermissions")
+  grantedPermissions   UserPermission[] @relation("GrantedByUserPermissions")
+  managedStaff         ManagerStaff[]   @relation("ManagerRelation")
+  assignedManagers     ManagerStaff[]   @relation("StaffRelation")
+  assignedStaffLinks   ManagerStaff[]   @relation("AssignedByRelation")
+  activityLogs         ActivityLog[]
+
+  @@index([firmId, role])
+  @@index([firmId, status])
+  @@index([role])
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  module      String
+  action      PermissionAction
+  code        String           @unique
+  description String?
+  createdAt   DateTime         @default(now())
+
+  rolePermissions RolePermission[]
+  userPermissions UserPermission[]
+
+  @@unique([module, action])
+  @@index([module])
+}
+
+model RolePermission {
+  id           String     @id @default(cuid())
+  role         Role
+  firmId       String?
+  firm         Firm?      @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  permissionId String
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  createdAt    DateTime   @default(now())
+
+  @@unique([role, permissionId, firmId])
+  @@index([firmId, role])
+}
+
+model UserPermission {
+  id           String     @id @default(cuid())
+  userId       String
+  user         User       @relation("TargetUserPermissions", fields: [userId], references: [id], onDelete: Cascade)
+  permissionId String
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  firmId       String
+  firm         Firm       @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  grantedById  String?
+  grantedBy    User?      @relation("GrantedByUserPermissions", fields: [grantedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime   @default(now())
+
+  @@unique([userId, permissionId])
+  @@index([firmId, userId])
+}
+
+model ManagerStaff {
+  id           String   @id @default(cuid())
+  managerId    String
+  manager      User     @relation("ManagerRelation", fields: [managerId], references: [id], onDelete: Cascade)
+  staffId      String
+  staff        User     @relation("StaffRelation", fields: [staffId], references: [id], onDelete: Cascade)
+  firmId       String
+  firm         Firm     @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  assignedById String?
+  assignedBy   User?    @relation("AssignedByRelation", fields: [assignedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+
+  @@unique([managerId, staffId])
+  @@index([firmId, managerId])
+  @@index([firmId, staffId])
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  firmId     String?
+  firm       Firm?    @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  action     String
+  entityType String
+  entityId   String?
+  details    Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@index([firmId, createdAt])
+  @@index([userId, createdAt])
+  @@index([action])
+}
+
+// ---------------------------------------------------------------------------
+// Task Management Module (PostgreSQL + Prisma)
+// References MongoDB Firm, User, Client, and Service IDs with strict firmId isolation.
+// ---------------------------------------------------------------------------
+
+model ServiceMilestoneTemplate {
+  id          String   @id @default(cuid())
+  firmId      String
+  serviceId   String
+  title       String
+  description String?
+  sortOrder   Int      @default(0)
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([firmId, serviceId, sortOrder])
+}
+
+model RecurringTaskRule {
+  id                    String              @id @default(cuid())
+  firmId                String
+  name                  String
+  description           String?
+  serviceId             String
+  frequency             RecurrenceFrequency
+  dayOfMonth            Int?
+  dayOfWeek             Int?
+  monthOfYear           Int?
+  leadDaysBeforeDue     Int                 @default(7)
+  priority              TaskPriority        @default(MEDIUM)
+  applyToAllClients     Boolean             @default(true)
+  clientIds             String[]
+  assignedManagerId     String?
+  assignedStaffId       String?
+  autoAssignFromClient  Boolean             @default(true)
+  milestoneTitles       String[]
+  isActive              Boolean             @default(true)
+  lastRunAt             DateTime?
+  nextRunAt             DateTime?
+  createdById           String
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  tasks Task[]
+
+  @@index([firmId, isActive])
+  @@index([firmId, serviceId])
+}
+
+model Task {
+  id                String       @id @default(cuid())
+  taskCode          String
+  firmId            String
+  title             String
+  description       String?
+  clientId          String
+  clientName        String
+  serviceId         String
+  serviceName       String
+  assignedManagerId String?
+  assignedStaffId   String?
+  priority          TaskPriority @default(MEDIUM)
+  status            TaskStatus   @default(PENDING)
+  startDate         DateTime
+  dueDate           DateTime
+  completedAt       DateTime?
+  completionPct     Int          @default(0)
+  isApproved        Boolean      @default(false)
+  approvedById      String?
+  approvedAt        DateTime?
+  reviewNotes       String?
+  recurringRuleId   String?
+  recurringRule     RecurringTaskRule? @relation(fields: [recurringRuleId], references: [id], onDelete: SetNull)
+  periodKey         String?
+  createdById       String
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  milestones    TaskMilestone[]
+  attachments   TaskAttachment[]
+  comments      TaskComment[]
+  activities    TaskActivity[]
+  timeLogs      TaskTimeLog[]
+  notifications Notification[]
+
+  @@unique([firmId, taskCode])
+  @@unique([firmId, clientId, serviceId, periodKey])
+  @@index([firmId, status])
+  @@index([firmId, assignedStaffId, status])
+  @@index([firmId, assignedManagerId, status])
+  @@index([firmId, clientId])
+  @@index([firmId, serviceId])
+  @@index([firmId, dueDate])
+}
+
+model TaskMilestone {
+  id            String    @id @default(cuid())
+  firmId        String
+  taskId        String
+  task          Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  title         String
+  description   String?
+  sortOrder     Int       @default(0)
+  isCompleted   Boolean   @default(false)
+  completedAt   DateTime?
+  completedById String?
+  isApproved    Boolean   @default(false)
+  approvedById  String?
+  approvedAt    DateTime?
+  notes         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([firmId, taskId, sortOrder])
+}
+
+model TaskAttachment {
+  id           String   @id @default(cuid())
+  firmId       String
+  taskId       String
+  task         Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  title        String
+  fileName     String
+  mimeType     String
+  fileSize     Int
+  filePath     String
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  @@index([firmId, taskId])
+}
+
+model TaskComment {
+  id        String   @id @default(cuid())
+  firmId    String
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId    String
+  userName  String
+  userRole  String
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([firmId, taskId, createdAt])
+}
+
+model TaskActivity {
+  id        String   @id @default(cuid())
+  firmId    String
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId    String?
+  userName  String?
+  action    String
+  details   Json?
+  createdAt DateTime @default(now())
+
+  @@index([firmId, taskId, createdAt])
+  @@index([firmId, createdAt])
+}
+
+model TaskTimeLog {
+  id              String              @id @default(cuid())
+  firmId          String
+  taskId          String
+  task            Task                @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  staffId         String
+  status          StaffActivityStatus @default(ACTIVE)
+  startedAt       DateTime            @default(now())
+  pausedAt        DateTime?
+  endedAt         DateTime?
+  durationSeconds Int                 @default(0)
+  lastPingAt      DateTime            @default(now())
+  notes           String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@index([firmId, staffId, status])
+  @@index([firmId, taskId])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  firmId    String
+  userId    String
+  taskId    String?
+  task      Task?            @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  type      NotificationType
+  title     String
+  message   String
+  isRead    Boolean          @default(false)
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  @@index([firmId, userId, isRead, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Inward & Outward Document Management Module (PostgreSQL + Prisma)
+// References MongoDB Firm, User, Client, Service, and Task IDs with firmId isolation.
+// ---------------------------------------------------------------------------
+
+enum DocumentStatus {
+  WITH_US
+  RETURNED
+  PENDING
+  OVERDUE
+}
+
+enum DocumentRegisterType {
+  INWARD
+  OUTWARD
+}
+
+enum DeliveryMethod {
+  HAND_DELIVERY
+  COURIER
+  SPEED_POST
+  REGISTERED_POST
+  EMAIL_DIGITAL
+  OTHER
+}
+
+model InwardDocument {
+  id                 String         @id @default(cuid())
+  firmId             String
+  registerNo         String
+  clientId           String
+  clientName         String
+  documentTitle      String
+  documentType       String
+  serviceId          String?
+  serviceName        String?
+  taskId             String?
+  taskCode           String?
+  receivedDate       DateTime
+  receivedById       String
+  receivedByName     String
+  isReturnable       Boolean        @default(false)
+  expectedReturnDate DateTime?
+  actualReturnDate   DateTime?
+  status             DocumentStatus @default(WITH_US)
+  remarks            String?
+  createdById        String
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  outwardEntries OutwardDocument[]
+  attachments    DocumentAttachment[]
+  movements      DocumentMovementLog[]
+
+  @@unique([firmId, registerNo])
+  @@index([firmId, status])
+  @@index([firmId, clientId])
+  @@index([firmId, receivedDate])
+  @@index([firmId, isReturnable, expectedReturnDate])
+}
+
+model OutwardDocument {
+  id                  String          @id @default(cuid())
+  firmId              String
+  outwardNo           String
+  inwardDocumentId    String?
+  inwardDocument      InwardDocument? @relation(fields: [inwardDocumentId], references: [id], onDelete: SetNull)
+  clientId            String
+  clientName          String
+  documentTitle       String
+  documentType        String
+  serviceId           String?
+  serviceName         String?
+  taskId              String?
+  taskCode            String?
+  deliveryDate        DateTime
+  deliveryMethod      DeliveryMethod  @default(HAND_DELIVERY)
+  deliveredById       String
+  deliveredByName     String
+  acknowledgementText String?
+  remarks             String?
+  createdById         String
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  attachments DocumentAttachment[]
+  movements   DocumentMovementLog[]
+
+  @@unique([firmId, outwardNo])
+  @@index([firmId, clientId])
+  @@index([firmId, deliveryDate])
+  @@index([firmId, inwardDocumentId])
+}
+
+model DocumentAttachment {
+  id                String           @id @default(cuid())
+  firmId            String
+  inwardDocumentId  String?
+  inwardDocument    InwardDocument?  @relation(fields: [inwardDocumentId], references: [id], onDelete: Cascade)
+  outwardDocumentId String?
+  outwardDocument   OutwardDocument? @relation(fields: [outwardDocumentId], references: [id], onDelete: Cascade)
+  category          String           @default("DOCUMENT")
+  fileName          String
+  mimeType          String
+  fileSize          Int
+  filePath          String
+  uploadedById      String
+  uploadedByName    String
+  createdAt         DateTime         @default(now())
+
+  @@index([firmId, inwardDocumentId])
+  @@index([firmId, outwardDocumentId])
+}
+
+model DocumentMovementLog {
+  id                String               @id @default(cuid())
+  firmId            String
+  registerType      DocumentRegisterType
+  inwardDocumentId  String?
+  inwardDocument    InwardDocument?      @relation(fields: [inwardDocumentId], references: [id], onDelete: Cascade)
+  outwardDocumentId String?
+  outwardDocument   OutwardDocument?     @relation(fields: [outwardDocumentId], references: [id], onDelete: Cascade)
+  action            String
+  description       String
+  performedById     String?
+  performedByName   String?
+  metadata          Json?
+  createdAt         DateTime             @default(now())
+
+  @@index([firmId, createdAt])
+  @@index([firmId, inwardDocumentId, createdAt])
+  @@index([firmId, outwardDocumentId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Invoice & Financial Management Module (PostgreSQL + Prisma)
+// References MongoDB Firm, User, Client, Service, and Task IDs with firmId isolation.
+// ---------------------------------------------------------------------------
+
+enum OpeningBalanceType {
+  INVOICED_DUE
+  BILLLESS_DUE
+  ADVANCE_RECEIPT
+}
+
+enum InvoiceType {
+  TAX_INVOICE
+  DIRECT_BILL
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+enum NoteType {
+  DEBIT_NOTE
+  CREDIT_NOTE
+}
+
+enum ReceiptType {
+  INVOICE_RECEIPT
+  DIRECT_RECEIPT
+  BILLLESS_OPENING_RECEIPT
+  ADVANCE_RECEIPT
+}
+
+enum PaymentMode {
+  CASH
+  BANK_TRANSFER
+  CHEQUE
+  UPI
+  CARD
+  OTHER
+}
+
+model BillingEntity {
+  id               String   @id @default(cuid())
+  firmId           String
+  name             String
+  code             String
+  gstin            String?
+  pan              String?
+  address          String?
+  city             String?
+  state            String?
+  pincode          String?
+  email            String?
+  phone            String?
+  bankName         String?
+  bankAccountNo    String?
+  bankIfsc         String?
+  bankBranch       String?
+  invoicePrefix    String   @default("INV")
+  debitNotePrefix  String   @default("DN")
+  creditNotePrefix String   @default("CN")
+  receiptPrefix    String   @default("RCP")
+  isDefault           Boolean  @default(false)
+  isActive            Boolean  @default(true)
+  branchName          String?
+  taxRegistrationType String   @default("REGULAR")
+  createdById         String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  invoices         Invoice[]
+  debitCreditNotes DebitCreditNote[]
+  receipts         Receipt[]
+  openingBalances  OpeningBalance[]
+
+  @@unique([firmId, code])
+  @@index([firmId, isActive])
+}
+
+model ClientGroup {
+  id          String   @id @default(cuid())
+  firmId      String
+  name        String
+  code        String
+  description String?
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  members           ClientGroupMember[]
+  invoices          Invoice[]
+  debitCreditNotes  DebitCreditNote[]
+  receipts          Receipt[]
+  openingBalances   OpeningBalance[]
+  advanceAdjustments AdvanceAdjustment[]
+
+  @@unique([firmId, code])
+  @@unique([firmId, name])
+  @@index([firmId])
+}
+
+model ClientGroupMember {
+  id            String      @id @default(cuid())
+  firmId        String
+  clientGroupId String
+  clientGroup   ClientGroup @relation(fields: [clientGroupId], references: [id], onDelete: Cascade)
+  clientId      String
+  clientName    String
+  createdAt     DateTime    @default(now())
+
+  @@unique([firmId, clientId])
+  @@index([firmId, clientGroupId])
+}
+
+model OpeningBalance {
+  id              String             @id @default(cuid())
+  firmId          String
+  financialYear   String
+  billingEntityId String
+  billingEntity   BillingEntity      @relation(fields: [billingEntityId], references: [id], onDelete: Restrict)
+  clientId        String
+  clientName      String
+  clientGroupId   String?
+  clientGroup     ClientGroup?       @relation(fields: [clientGroupId], references: [id], onDelete: SetNull)
+  balanceType     OpeningBalanceType
+  amount          Decimal            @db.Decimal(14, 2)
+  asOfDate        DateTime
+  referenceNo     String?
+  notes           String?
+  createdById     String
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  receiptAllocations ReceiptAllocation[]
+  advanceAdjustments AdvanceAdjustment[]
+
+  @@index([firmId, financialYear])
+  @@index([firmId, billingEntityId])
+  @@index([firmId, clientId])
+  @@index([firmId, clientGroupId])
+  @@index([firmId, balanceType])
+}
+
+model Invoice {
+  id                 String        @id @default(cuid())
+  firmId             String
+  billingEntityId    String
+  billingEntity      BillingEntity @relation(fields: [billingEntityId], references: [id], onDelete: Restrict)
+  invoiceNumber      String
+  invoiceType        InvoiceType   @default(TAX_INVOICE)
+  financialYear      String
+  invoiceDate        DateTime
+  dueDate            DateTime
+  clientId           String
+  clientName         String
+  clientGstin        String?
+  clientPan          String?
+  clientAddress      String?
+  clientState        String?
+  clientGroupId      String?
+  clientGroup        ClientGroup?  @relation(fields: [clientGroupId], references: [id], onDelete: SetNull)
+  taskId             String?
+  taskCode           String?
+  isDirectBill       Boolean       @default(false)
+  segment            String        @default("General")
+  subtotal           Decimal       @db.Decimal(14, 2)
+  discountAmount     Decimal       @default(0) @db.Decimal(14, 2)
+  taxableAmount      Decimal       @db.Decimal(14, 2)
+  cgstAmount         Decimal       @default(0) @db.Decimal(14, 2)
+  sgstAmount         Decimal       @default(0) @db.Decimal(14, 2)
+  igstAmount         Decimal       @default(0) @db.Decimal(14, 2)
+  taxAmount          Decimal       @default(0) @db.Decimal(14, 2)
+  roundOff           Decimal       @default(0) @db.Decimal(14, 2)
+  totalAmount        Decimal       @db.Decimal(14, 2)
+  status             InvoiceStatus @default(ISSUED)
+  notes              String?
+  termsAndConditions String?
+  isAutoGenerated    Boolean       @default(false)
+  generationBatchId  String?
+  approvedById       String?
+  approvedAt         DateTime?
+  costAmount         Decimal       @default(0) @db.Decimal(14, 2)
+  sentStatus         String        @default("NOT_SENT")
+  sentAt             DateTime?
+  sentVia            String?
+  sentTo             String?
+  createdById        String
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  items              InvoiceItem[]
+  debitCreditNotes   DebitCreditNote[]
+  receiptAllocations ReceiptAllocation[]
+  advanceAdjustments AdvanceAdjustment[]
+
+  @@unique([firmId, invoiceNumber])
+  @@index([firmId, financialYear])
+  @@index([firmId, billingEntityId])
+  @@index([firmId, clientId])
+  @@index([firmId, clientGroupId])
+  @@index([firmId, status])
+  @@index([firmId, invoiceDate])
+  @@index([firmId, dueDate])
+  @@index([firmId, segment])
+}
+
+model InvoiceItem {
+  id             String   @id @default(cuid())
+  firmId         String
+  invoiceId      String
+  invoice        Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  serviceId      String?
+  serviceName    String
+  segment        String   @default("General")
+  description    String?
+  sacCode        String?
+  quantity       Decimal  @default(1) @db.Decimal(10, 2)
+  rate           Decimal  @db.Decimal(14, 2)
+  discountAmount Decimal  @default(0) @db.Decimal(14, 2)
+  taxableAmount  Decimal  @db.Decimal(14, 2)
+  gstRate        Decimal  @default(18) @db.Decimal(5, 2)
+  cgstAmount     Decimal  @default(0) @db.Decimal(14, 2)
+  sgstAmount     Decimal  @default(0) @db.Decimal(14, 2)
+  igstAmount     Decimal  @default(0) @db.Decimal(14, 2)
+  taxAmount      Decimal  @default(0) @db.Decimal(14, 2)
+  totalAmount    Decimal  @db.Decimal(14, 2)
+  sortOrder      Int      @default(0)
+
+  @@index([firmId, invoiceId])
+}
+
+model DebitCreditNote {
+  id              String        @id @default(cuid())
+  firmId          String
+  billingEntityId String
+  billingEntity   BillingEntity @relation(fields: [billingEntityId], references: [id], onDelete: Restrict)
+  noteNumber      String
+  noteType        NoteType
+  financialYear   String
+  noteDate        DateTime
+  invoiceId       String?
+  invoice         Invoice?      @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  clientId        String
+  clientName      String
+  clientGroupId   String?
+  clientGroup     ClientGroup?  @relation(fields: [clientGroupId], references: [id], onDelete: SetNull)
+  segment         String        @default("General")
+  amountExclTax   Decimal       @db.Decimal(14, 2)
+  gstRate         Decimal       @default(18) @db.Decimal(5, 2)
+  cgstAmount      Decimal       @default(0) @db.Decimal(14, 2)
+  sgstAmount      Decimal       @default(0) @db.Decimal(14, 2)
+  igstAmount      Decimal       @default(0) @db.Decimal(14, 2)
+  taxAmount       Decimal       @default(0) @db.Decimal(14, 2)
+  totalAmount     Decimal       @db.Decimal(14, 2)
+  reason          String
+  notes           String?
+  createdById     String
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  receiptAllocations ReceiptAllocation[]
+
+  @@unique([firmId, noteNumber])
+  @@index([firmId, financialYear, noteType])
+  @@index([firmId, billingEntityId])
+  @@index([firmId, clientId])
+  @@index([firmId, invoiceId])
+  @@index([firmId, noteDate])
+}
+
+model Receipt {
+  id              String        @id @default(cuid())
+  firmId          String
+  billingEntityId String
+  billingEntity   BillingEntity @relation(fields: [billingEntityId], references: [id], onDelete: Restrict)
+  receiptNumber   String
+  financialYear   String
+  receiptDate     DateTime
+  clientId        String
+  clientName      String
+  clientGroupId   String?
+  clientGroup     ClientGroup?  @relation(fields: [clientGroupId], references: [id], onDelete: SetNull)
+  receiptType     ReceiptType   @default(INVOICE_RECEIPT)
+  paymentMode     PaymentMode   @default(BANK_TRANSFER)
+  amountReceived  Decimal       @db.Decimal(14, 2)
+  tdsAmount       Decimal       @default(0) @db.Decimal(14, 2)
+  discountAllowed Decimal       @default(0) @db.Decimal(14, 2)
+  totalSettlement Decimal       @db.Decimal(14, 2)
+  referenceNo     String?
+  bankName        String?
+  notes           String?
+  createdById     String
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  allocations        ReceiptAllocation[]
+  advanceAdjustments AdvanceAdjustment[]
+
+  @@unique([firmId, receiptNumber])
+  @@index([firmId, financialYear, receiptType])
+  @@index([firmId, billingEntityId])
+  @@index([firmId, clientId])
+  @@index([firmId, clientGroupId])
+  @@index([firmId, receiptDate])
+  @@index([firmId, paymentMode])
+}
+
+model ReceiptAllocation {
+  id                String           @id @default(cuid())
+  firmId            String
+  receiptId         String
+  receipt           Receipt          @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  invoiceId         String?
+  invoice           Invoice?         @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  debitNoteId       String?
+  debitNote         DebitCreditNote? @relation(fields: [debitNoteId], references: [id], onDelete: Cascade)
+  openingBalanceId  String?
+  openingBalance    OpeningBalance?  @relation(fields: [openingBalanceId], references: [id], onDelete: Cascade)
+  allocatedAmount   Decimal          @db.Decimal(14, 2)
+  tdsAllocated      Decimal          @default(0) @db.Decimal(14, 2)
+  discountAllocated Decimal          @default(0) @db.Decimal(14, 2)
+  totalAllocated    Decimal          @db.Decimal(14, 2)
+  createdAt         DateTime         @default(now())
+
+  @@index([firmId, receiptId])
+  @@index([firmId, invoiceId])
+  @@index([firmId, debitNoteId])
+  @@index([firmId, openingBalanceId])
+}
+
+model AdvanceAdjustment {
+  id               String          @id @default(cuid())
+  firmId           String
+  financialYear    String
+  adjustmentDate   DateTime
+  clientId         String
+  clientGroupId    String?
+  clientGroup      ClientGroup?    @relation(fields: [clientGroupId], references: [id], onDelete: SetNull)
+  advanceReceiptId String?
+  advanceReceipt   Receipt?        @relation(fields: [advanceReceiptId], references: [id], onDelete: Cascade)
+  openingAdvanceId String?
+  openingAdvance   OpeningBalance? @relation(fields: [openingAdvanceId], references: [id], onDelete: Cascade)
+  invoiceId        String
+  invoice          Invoice         @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  adjustedAmount   Decimal         @db.Decimal(14, 2)
+  notes            String?
+  createdById      String
+  createdAt        DateTime        @default(now())
+
+  @@index([firmId, financialYear])
+  @@index([firmId, clientId])
+  @@index([firmId, advanceReceiptId])
+  @@index([firmId, openingAdvanceId])
+  @@index([firmId, invoiceId])
+}
+
+model FinancialAuditLog {
+  id              String   @id @default(cuid())
+  firmId          String
+  entityType      String
+  entityId        String
+  action          String
+  summary         String
+  changes         Json?
+  performedById   String
+  performedByName String
+  createdAt       DateTime @default(now())
+
+  @@index([firmId, entityType, entityId])
+  @@index([firmId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Extended Invoice & Financial Management (Estimates, Expenses, Reminders, Batches)
+// ---------------------------------------------------------------------------
+
+enum EstimateStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  CONVERTED
+  REJECTED
+  EXPIRED
+}
+
+enum ExpenseApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ExpenseBilledStatus {
+  UNBILLED
+  BILLED
+  NON_BILLABLE
+}
+
+model ServiceEstimate {
+  id                 String         @id @default(cuid())
+  firmId             String
+  billingEntityId    String
+  estimateNumber     String
+  financialYear      String
+  estimateDate       DateTime
+  validUntil         DateTime?
+  clientId           String
+  clientName         String
+  clientGroupId      String?
+  segment            String         @default("General")
+  subtotal           Decimal        @db.Decimal(14, 2)
+  discountAmount     Decimal        @default(0) @db.Decimal(14, 2)
+  taxableAmount      Decimal        @db.Decimal(14, 2)
+  taxAmount          Decimal        @default(0) @db.Decimal(14, 2)
+  totalAmount        Decimal        @db.Decimal(14, 2)
+  status             EstimateStatus @default(SENT)
+  convertedInvoiceId String?
+  notes              String?
+  createdById        String
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  items ServiceEstimateItem[]
+
+  @@unique([firmId, estimateNumber])
+  @@index([firmId, financialYear, status])
+  @@index([firmId, clientId])
+}
+
+model ServiceEstimateItem {
+  id             String          @id @default(cuid())
+  firmId         String
+  estimateId     String
+  estimate       ServiceEstimate @relation(fields: [estimateId], references: [id], onDelete: Cascade)
+  serviceId      String?
+  serviceName    String
+  segment        String          @default("General")
+  description    String?
+  sacCode        String?
+  quantity       Decimal         @default(1) @db.Decimal(10, 2)
+  rate           Decimal         @db.Decimal(14, 2)
+  discountAmount Decimal         @default(0) @db.Decimal(14, 2)
+  taxableAmount  Decimal         @db.Decimal(14, 2)
+  gstRate        Decimal         @default(18) @db.Decimal(5, 2)
+  taxAmount      Decimal         @default(0) @db.Decimal(14, 2)
+  totalAmount    Decimal         @db.Decimal(14, 2)
+  sortOrder      Int             @default(0)
+
+  @@index([firmId, estimateId])
+}
+
+model ClientExpense {
+  id              String                @id @default(cuid())
+  firmId          String
+  billingEntityId String
+  clientId        String
+  clientName      String
+  clientGroupId   String?
+  taskId          String?
+  taskCode        String?
+  invoiceId       String?
+  expenseDate     DateTime
+  financialYear   String
+  category        String
+  description     String
+  amount          Decimal               @db.Decimal(14, 2)
+  isBillable      Boolean               @default(true)
+  approvalStatus  ExpenseApprovalStatus @default(PENDING)
+  billedStatus    ExpenseBilledStatus   @default(UNBILLED)
+  approvedById    String?
+  approvedAt      DateTime?
+  createdById     String
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  @@index([firmId, financialYear])
+  @@index([firmId, clientId])
+  @@index([firmId, billedStatus, approvalStatus])
+}
+
+model TaskBillingOverride {
+  id              String   @id @default(cuid())
+  firmId          String
+  taskId          String
+  isFreeOfCharge  Boolean  @default(false)
+  freeReason      String?
+  hourlyRate      Decimal  @default(0) @db.Decimal(14, 2)
+  billableCost    Decimal  @default(0) @db.Decimal(14, 2)
+  billedInvoiceId String?
+  updatedById     String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([firmId, taskId])
+  @@index([firmId, isFreeOfCharge])
+}
+
+model ReminderConfig {
+  id                   String   @id @default(cuid())
+  firmId               String
+  isEnabled            Boolean  @default(false)
+  channel              String   @default("WHATSAPP")
+  intervalDays         Int      @default(7)
+  minOutstandingAmount Decimal  @default(1000) @db.Decimal(14, 2)
+  templateMessage      String
+  updatedById          String
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@unique([firmId, channel])
+}
+
+model ReminderLog {
+  id                String   @id @default(cuid())
+  firmId            String
+  clientId          String
+  clientName        String
+  clientGroupId     String?
+  channel           String
+  recipient         String
+  outstandingAmount Decimal  @db.Decimal(14, 2)
+  message           String
+  status            String   @default("SENT")
+  sentById          String
+  sentAt            DateTime @default(now())
+
+  @@index([firmId, sentAt])
+  @@index([firmId, clientId])
+}
+
+model AutoBillBatch {
+  id              String   @id @default(cuid())
+  firmId          String
+  batchCode       String
+  financialYear   String
+  billingPeriod   String?
+  serviceCategory String?
+  taskType        String?
+  clientGroupId   String?
+  feeIncreasePct  Decimal  @default(0) @db.Decimal(5, 2)
+  draftCount      Int      @default(0)
+  approvedCount   Int      @default(0)
+  status          String   @default("PENDING_REVIEW")
+  createdById     String
+  createdByName   String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([firmId, batchCode])
+  @@index([firmId, createdAt])
+}
+
+model CAProfile {
+  id            String   @id @default(cuid())
+  firmId        String   @unique
+  firmName      String
+  contactNumber String?
+  email         String?
+  address       String?
+  gstin         String?
+  bankName      String?
+  bankAccountNo String?
+  bankIfsc            String?
+  bankBranch          String?
+  invoicePrefix       String?  @default("INV")
+  invoiceNumberFormat String?  @default("PREFIX-FY-SEQ")
+  invoiceNextSeq      Int      @default(1)
+  invoiceSeqPadding   Int      @default(4)
+  logoUrl             String?
+  logoFileName  String?
+  updatedById   String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
